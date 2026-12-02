@@ -31,6 +31,7 @@ jobs:
 
       - name: 生成二维码并发送邮件，等待扫码
         env:
+          IMA_APPID: ${{ secrets.IMA_APPID }}
           IMA_SMTP_HOST: ${{ secrets.IMA_SMTP_HOST }}
           IMA_SMTP_PORT: ${{ secrets.IMA_SMTP_PORT }}
           IMA_SMTP_USER: ${{ secrets.IMA_SMTP_USER }}
