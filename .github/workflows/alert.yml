@@ -1,0 +1,33 @@
+name: ima 断签告警
+
+on:
+  schedule:
+    # 北京时间每天 22:00（UTC 14:00）
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: Asia/Shanghai
+      IMA_SMTP_HOST: ${{ secrets.IMA_SMTP_HOST }}
+      IMA_SMTP_PORT: ${{ secrets.IMA_SMTP_PORT }}
+      IMA_SMTP_USER: ${{ secrets.IMA_SMTP_USER }}
+      IMA_SMTP_PASS: ${{ secrets.IMA_SMTP_PASS }}
+      IMA_MAIL_TO: ${{ secrets.IMA_MAIL_TO }}
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 准备 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 检查今日签到
+        run: python check_alert.py
