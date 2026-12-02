@@ -48,7 +48,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 
-APPID = "wx0d63f5de059f1d52"
+APPID = os.environ["IMA_APPID"]
 CHECKIN_PAGE = "https://ima.qq.com/copilot-token-daily-checkin/pc"
 WX_AUTH = "https://ima.qq.com/wx-auth/"
 QRCONNECT_URL = "https://open.weixin.qq.com/connect/qrconnect"
