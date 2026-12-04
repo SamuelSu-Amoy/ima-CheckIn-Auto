@@ -1,0 +1,116 @@
+name: ima 每日签到（含告警）
+
+on:
+  schedule:
+    # 北京时间
+    - cron: '17 0 * * *'   # 08:17
+    - cron: '23 3 * * *'   # 11:23
+    - cron: '41 7 * * *'   # 15:41
+    - cron: '0 14 * * *'   # 22:00 兜底+告警（沿用已验证可触发的时段）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ima-daily
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Shanghai
+      IMA_SMTP_HOST: ${{ secrets.IMA_SMTP_HOST }}
+      IMA_SMTP_PORT: ${{ secrets.IMA_SMTP_PORT }}
+      IMA_SMTP_USER: ${{ secrets.IMA_SMTP_USER }}
+      IMA_SMTP_PASS: ${{ secrets.IMA_SMTP_PASS }}
+      IMA_MAIL_TO: ${{ secrets.IMA_MAIL_TO }}
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 准备 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 恢复凭证缓存
+        uses: actions/cache/restore@v4
+        with:
+          path: credentials.json
+          key: ima-cred-${{ github.run_id }}
+          restore-keys: |
+            ima-cred-
+
+      - name: 兜底：从旧版 IMA_CREDENTIALS Secret 迁移凭证
+        env:
+          IMA_CREDENTIALS: ${{ secrets.IMA_CREDENTIALS }}
+        run: |
+          if [ ! -f credentials.json ] && [ -n "$IMA_CREDENTIALS" ]; then
+            printf '%s' "$IMA_CREDENTIALS" > credentials.json
+            echo "已从 IMA_CREDENTIALS Secret 迁移凭证"
+          fi
+
+      - name: 检查凭证
+        run: |
+          if [ ! -f credentials.json ]; then
+            echo "::error::还没有凭证，请先运行「ima 凭证恢复（扫码）」工作流完成授权"
+            exit 1
+          fi
+
+      - name: 执行签到
+        id: run
+        continue-on-error: true
+        run: |
+          set +e
+          python ima_checkin.py --json > result.json 2> checkin.err
+          code=$?
+          echo "===== 签到结果 ====="
+          cat result.json 2>/dev/null || true
+          if [ -s checkin.err ]; then
+            echo "===== 错误输出 ====="
+            cat checkin.err
+          fi
+          echo "退出码: $code"
+          exit $code
+
+      - name: 记录结果并提交
+        if: always()
+        run: |
+          line="$(head -n1 result.json 2>/dev/null || true)"
+          if [ -z "$line" ]; then
+            err="$(head -n1 checkin.err 2>/dev/null | tr -d '"' || true)"
+            line="{\"date\":\"$(date -u +%F)\",\"error\":\"${err:-run failed}\"}"
+          fi
+          echo "$line" >> history.jsonl
+          rm -f result.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history.jsonl
+          git diff --cached --quiet || git commit -m "checkin $(date -u +%F)"
+          git push
+
+      - name: 签到失败则告警
+        if: steps.run.outcome == 'failure'
+        run: |
+          ERR="$(head -n6 checkin.err 2>/dev/null | tr -d '\r' || true)"
+          python - <<'PY'
+          import os, smtplib
+          from email.mime.text import MIMEText
+          from email.mime.multipart import MIMEMultipart
+          err = os.environ.get("ERR_MSG", "").strip() or "未捕获到错误输出，请查看 Actions 日志"
+          host = os.environ["IMA_SMTP_HOST"]; port = int(os.environ.get("IMA_SMTP_PORT","465"))
+          user = os.environ["IMA_SMTP_USER"]; pwd = os.environ["IMA_SMTP_PASS"]
+          to = os.environ.get("IMA_MAIL_TO") or user
+          msg = MIMEMultipart(); msg["From"]=user; msg["To"]=to
+          msg["Subject"]="⚠️ ima 签到失败"
+          body = f"ima 签到失败：\n\n{err}\n\n如凭证失效，请运行「ima 凭证恢复（扫码）」工作流。\nhttps://github.com/SamuelSu-Amoy/ima-CheckIn-Auto/actions"
+          msg.attach(MIMEText(body,"plain","utf-8"))
+          with smtplib.SMTP_SSL(host, port) as s:
+              s.login(user, pwd); s.send_message(msg)
+          print("告警邮件已发送")
+          PY
+        env:
+          ERR_MSG: ${{ steps.run.outputs.err }}
